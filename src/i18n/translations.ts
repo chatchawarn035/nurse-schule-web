@@ -74,6 +74,9 @@ export interface TranslationStrings {
     hasNote: string;
     emptyDay: string;
     keyboardHint: string;
+    notesSectionTitle: string;
+    notesCount: (count: number) => string;
+    editNoteHint: string;
   };
 
   dayDetail: {
@@ -312,6 +315,9 @@ const EN_TRANSLATIONS: TranslationStrings = {
     hasNote: 'Has note',
     emptyDay: 'No shifts scheduled',
     keyboardHint: 'Use arrow keys to move between dates, PageUp/PageDown for months',
+    notesSectionTitle: 'Notes This Month',
+    notesCount: (count) => (count === 1 ? '1 note' : `${count} notes`),
+    editNoteHint: 'Tap to edit',
   },
 
   dayDetail: {
@@ -564,6 +570,9 @@ const TH_TRANSLATIONS: TranslationStrings = {
     hasNote: 'มีบันทึก',
     emptyDay: 'ไม่มีเวร',
     keyboardHint: 'ใช้ปุ่มลูกศรเลื่อนวันที่ และ PageUp/PageDown เพื่อเปลี่ยนเดือน',
+    notesSectionTitle: 'บันทึกประจำเดือนนี้',
+    notesCount: (count) => `${count} รายการ`,
+    editNoteHint: 'แตะเพื่อแก้ไข',
   },
 
   dayDetail: {
@@ -779,6 +788,21 @@ export function formatFullDate(dateKey: string, lang: Language): string {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
+    timeZone: 'UTC',
+  }).format(utcNoon);
+}
+
+/**
+ * Formats a validated ISO `YYYY-MM-DD` dateKey into a compact localized date string
+ * without local timezone drift (e.g. "10 Dec" / "10 ธ.ค.").
+ */
+export function formatShortDate(dateKey: string, lang: Language): string {
+  const plainDate = parseDateKey(dateKey);
+  const utcNoon = new Date(Date.UTC(plainDate.year, plainDate.month - 1, plainDate.day, 12, 0, 0));
+  const locale = lang === 'th' ? 'th-TH-u-ca-buddhist' : 'en-GB-u-ca-gregory';
+  return new Intl.DateTimeFormat(locale, {
+    day: 'numeric',
+    month: 'short',
     timeZone: 'UTC',
   }).format(utcNoon);
 }

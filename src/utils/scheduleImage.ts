@@ -8,7 +8,7 @@ import {
   type ShiftId,
   type WeekStartsOn,
 } from '../types/schedule';
-import { getMonthGridDays } from './temporal';
+import { formatYearMonthKey, getMonthGridDays } from './temporal';
 
 export interface ScheduleImageSummary {
   nightCount: number;
@@ -31,6 +31,7 @@ export interface ScheduleImageLabels {
   hours: string;
   leaveLabels: Record<LeaveType, string>;
   footer: string;
+  notesHeading?: string;
 }
 
 export interface RenderScheduleCanvasOptions {
@@ -172,6 +173,52 @@ function fillAndStrokeRoundedRect(
   }
 }
 
+const EN_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const TH_SHORT_MONTHS = [
+  'ม.ค.',
+  'ก.พ.',
+  'มี.ค.',
+  'เม.ย.',
+  'พ.ค.',
+  'มิ.ย.',
+  'ก.ค.',
+  'ส.ค.',
+  'ก.ย.',
+  'ต.ค.',
+  'พ.ย.',
+  'ธ.ค.',
+] as const;
+
+function splitGraphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    return Array.from(segmenter.segment(text), (seg) => seg.segment);
+  }
+  return Array.from(text);
+}
+
+function formatShortMonthDate(month: number, day: number, lang: Language): string {
+  const monthIdx = Math.max(0, Math.min(11, month - 1));
+  if (lang === 'th') {
+    return `${day} ${TH_SHORT_MONTHS[monthIdx]}`;
+  }
+  return `${EN_SHORT_MONTHS[monthIdx]} ${day}`;
+}
+
 function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (maxWidth <= 0) return '';
   if (ctx.measureText(text).width <= maxWidth) return text;
@@ -180,14 +227,97 @@ function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: num
   if (ellipsisWidth >= maxWidth) return '';
 
   let result = '';
-  for (const char of text) {
-    const candidate = result + char;
+  for (const grapheme of splitGraphemes(text)) {
+    const candidate = result + grapheme;
     if (ctx.measureText(candidate).width + ellipsisWidth > maxWidth) {
       break;
     }
     result = candidate;
   }
-  return result + ellipsis;
+  return result.trimEnd() + ellipsis;
+}
+
+/**
+ * Wraps text across multiple lines respecting explicit newlines, word spaces,
+ * and long unspaced Thai/Unicode strings (splitting on grapheme boundaries).
+ * Caps output at `maxLines` and appends an ellipsis when truncated.
+ */
+function wrapTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  if (maxWidth <= 0 || maxLines <= 0) return [];
+  const normalized = text.trim();
+  if (!normalized) return [];
+
+  const paragraphs = normalized.split(/\r\n|\r|\n/);
+  const allLines: string[] = [];
+
+  for (const rawParagraph of paragraphs) {
+    const paragraph = rawParagraph.trim();
+    if (!paragraph) {
+      continue;
+    }
+
+    const words = paragraph.split(/\s+/);
+    let currentLine = '';
+
+    const pushLongToken = (token: string) => {
+      const graphemes = splitGraphemes(token);
+      for (const grapheme of graphemes) {
+        const candidate = currentLine + grapheme;
+        if (currentLine.length > 0 && ctx.measureText(candidate).width > maxWidth) {
+          allLines.push(currentLine);
+          currentLine = grapheme;
+        } else {
+          currentLine = candidate;
+        }
+      }
+    };
+
+    for (const word of words) {
+      if (!currentLine) {
+        if (ctx.measureText(word).width <= maxWidth) {
+          currentLine = word;
+        } else {
+          pushLongToken(word);
+        }
+      } else {
+        const withSpace = `${currentLine} ${word}`;
+        if (ctx.measureText(withSpace).width <= maxWidth) {
+          currentLine = withSpace;
+        } else if (ctx.measureText(word).width <= maxWidth) {
+          allLines.push(currentLine);
+          currentLine = word;
+        } else {
+          allLines.push(currentLine);
+          currentLine = '';
+          pushLongToken(word);
+        }
+      }
+    }
+
+    if (currentLine) {
+      allLines.push(currentLine);
+    }
+  }
+
+  if (allLines.length <= maxLines) {
+    return allLines;
+  }
+
+  const capped = allLines.slice(0, maxLines);
+  const lastIdx = maxLines - 1;
+  const lastLine = capped[lastIdx] ?? '';
+  const ellipsis = '…';
+  if (ctx.measureText(lastLine.trimEnd() + ellipsis).width <= maxWidth) {
+    capped[lastIdx] = lastLine.trimEnd() + ellipsis;
+  } else {
+    capped[lastIdx] = truncateText(ctx, lastLine, maxWidth);
+  }
+  return capped;
 }
 
 function getOrderedShifts(day: DaySchedule | undefined): ShiftAssignment[] {
@@ -254,6 +384,91 @@ export async function renderScheduleCanvas(
   const footerHeight = 48;
   const sectionGap = 16;
 
+  const cardX = outerMargin;
+  const cardY = outerMargin;
+  const cardW = LOGICAL_WIDTH - outerMargin * 2;
+  const contentX = cardX + cardPadding;
+  const contentW = cardW - cardPadding * 2;
+
+  const notesPanelPadX = 16;
+  const notesPanelPadY = 14;
+  const notesTitleHeight = 24;
+  const notesTitleGap = 10;
+  const notesPillColW = 154;
+  const notesColGap = 14;
+  const notesLineHeight = 18;
+  const notesRowGap = 10;
+  const notesMaxLines = 3;
+  const notesTextMaxW = contentW - notesPanelPadX * 2 - notesPillColW - notesColGap;
+  const notesTextFont = `400 13px ${FONT_STACK}`;
+
+  const monthPrefix = `${formatYearMonthKey(year, month)}-`;
+  const rawNotedDays = Object.keys(days)
+    .filter((dateKey) => dateKey.startsWith(monthPrefix) && Boolean(days[dateKey]?.note?.trim()))
+    .sort((a, b) => a.localeCompare(b))
+    .map((dateKey) => {
+      const schedule = days[dateKey];
+      const dayNum = Number(dateKey.slice(8, 10));
+      return {
+        dateKey,
+        dayNum,
+        shifts: getOrderedShifts(schedule),
+        leave: schedule?.leave ?? null,
+        note: schedule?.note?.trim() ?? '',
+      };
+    });
+
+  // Measure wrapped note lines before sizing the final canvas so logicalHeight fits all notes cleanly
+  interface MeasuredNoteEntry {
+    dateKey: string;
+    pillText: string;
+    lines: string[];
+    rowHeight: number;
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Unable to acquire 2D canvas context');
+  }
+
+  const measuredNotes: MeasuredNoteEntry[] = [];
+  if (rawNotedDays.length > 0) {
+    ctx.font = notesTextFont;
+    for (const entry of rawNotedDays) {
+      const shortDate = formatShortMonthDate(month, entry.dayNum, lang);
+      const shiftCodes = entry.shifts
+        .map((shift) => `${getShiftShortLabel(shift.id, labels)}${shift.isOT ? '+' : ''}`)
+        .join(' ');
+      const pillSuffix = shiftCodes
+        ? shiftCodes
+        : entry.leave
+          ? (labels.leaveLabels[entry.leave] ?? labels.off)
+          : '';
+      const pillText = pillSuffix ? `${shortDate} • ${pillSuffix}` : shortDate;
+      const lines = wrapTextLines(ctx, entry.note, notesTextMaxW, notesMaxLines);
+      const lineCount = Math.max(1, lines.length);
+      const rowHeight = Math.max(26, lineCount * notesLineHeight + 6);
+      measuredNotes.push({
+        dateKey: entry.dateKey,
+        pillText,
+        lines,
+        rowHeight,
+      });
+    }
+  }
+
+  const notesRowsHeight = measuredNotes.reduce((sum, item) => sum + item.rowHeight, 0);
+  const notesPanelHeight =
+    measuredNotes.length > 0
+      ? notesPanelPadY * 2 +
+        notesTitleHeight +
+        notesTitleGap +
+        notesRowsHeight +
+        Math.max(0, measuredNotes.length - 1) * notesRowGap
+      : 0;
+  const notesSectionTotalHeight = notesPanelHeight > 0 ? notesPanelHeight + sectionGap : 0;
+
   const gridHeight = weekdayHeaderHeight + weekRows * cellHeight;
   const cardHeight =
     cardPadding * 2 +
@@ -263,18 +478,13 @@ export async function renderScheduleCanvas(
     sectionGap +
     gridHeight +
     sectionGap +
+    notesSectionTotalHeight +
     footerHeight;
 
   const logicalHeight = outerMargin * 2 + cardHeight;
 
-  const canvas = document.createElement('canvas');
   canvas.width = LOGICAL_WIDTH * CANVAS_SCALE;
   canvas.height = logicalHeight * CANVAS_SCALE;
-
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Unable to acquire 2D canvas context');
-  }
 
   ctx.scale(CANVAS_SCALE, CANVAS_SCALE);
   ctx.textBaseline = 'middle';
@@ -284,10 +494,6 @@ export async function renderScheduleCanvas(
   ctx.fillRect(0, 0, LOGICAL_WIDTH, logicalHeight);
 
   // Main white card
-  const cardX = outerMargin;
-  const cardY = outerMargin;
-  const cardW = LOGICAL_WIDTH - outerMargin * 2;
-
   fillAndStrokeRoundedRect(
     ctx,
     cardX,
@@ -300,8 +506,6 @@ export async function renderScheduleCanvas(
     1.25,
   );
 
-  const contentX = cardX + cardPadding;
-  const contentW = cardW - cardPadding * 2;
   let cursorY = cardY + cardPadding;
 
   // 1. Header Band
@@ -664,7 +868,97 @@ export async function renderScheduleCanvas(
 
   cursorY += gridHeight + sectionGap;
 
-  // 4. Footer Legend
+  // 4. Notes This Month Panel (when 1+ in-month days have notes)
+  if (measuredNotes.length > 0 && notesPanelHeight > 0) {
+    const notesHeading =
+      labels.notesHeading?.trim() ||
+      (lang === 'th' ? 'บันทึกประจำเดือนนี้' : 'Notes This Month');
+
+    fillAndStrokeRoundedRect(
+      ctx,
+      contentX,
+      cursorY,
+      contentW,
+      notesPanelHeight,
+      12,
+      '#F8FAFC',
+      '#E2E8F0',
+      1,
+    );
+
+    const panelInnerX = contentX + notesPanelPadX;
+    let rowY = cursorY + notesPanelPadY;
+
+    // Accent dot + bold section title with count
+    ctx.beginPath();
+    ctx.arc(panelInnerX + 5, rowY + notesTitleHeight / 2, 4, 0, Math.PI * 2);
+    ctx.fillStyle = LIGHT_PALETTE.headerAccent;
+    ctx.fill();
+
+    ctx.fillStyle = LIGHT_PALETTE.textPrimary;
+    ctx.font = `700 14px ${FONT_STACK}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      `${notesHeading} (${measuredNotes.length})`,
+      panelInnerX + 16,
+      rowY + notesTitleHeight / 2 + 0.5,
+    );
+
+    rowY += notesTitleHeight + notesTitleGap;
+
+    measuredNotes.forEach((entry, index) => {
+      // Left date + compact shift codes pill
+      const pillH = 24;
+      const pillY = rowY + 1;
+      fillAndStrokeRoundedRect(
+        ctx,
+        panelInnerX,
+        pillY,
+        notesPillColW,
+        pillH,
+        7,
+        '#FFFFFF',
+        '#CBD5E1',
+        1,
+      );
+
+      ctx.fillStyle = LIGHT_PALETTE.textPrimary;
+      ctx.font = `600 11.5px ${FONT_STACK}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(
+        truncateText(ctx, entry.pillText, notesPillColW - 16),
+        panelInnerX + 8,
+        pillY + pillH / 2 + 0.5,
+      );
+
+      // Right wrapped note lines with generous 18px line height for Thai diacritics
+      const textX = panelInnerX + notesPillColW + notesColGap;
+      ctx.fillStyle = '#334155';
+      ctx.font = notesTextFont;
+      ctx.textAlign = 'left';
+      entry.lines.forEach((lineText, lineIdx) => {
+        const lineCenterY = rowY + 3 + lineIdx * notesLineHeight + notesLineHeight / 2;
+        ctx.fillText(lineText, textX, lineCenterY);
+      });
+
+      rowY += entry.rowHeight;
+
+      if (index < measuredNotes.length - 1) {
+        const dividerY = Math.round(rowY + notesRowGap / 2) + 0.5;
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(panelInnerX, dividerY);
+        ctx.lineTo(contentX + contentW - notesPanelPadX, dividerY);
+        ctx.stroke();
+        rowY += notesRowGap;
+      }
+    });
+
+    cursorY += notesPanelHeight + sectionGap;
+  }
+
+  // 5. Footer Legend
   const legendY = cursorY + footerHeight / 2;
   const legendItems: Array<{
     text: string;

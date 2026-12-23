@@ -174,15 +174,26 @@ function canonicalizeShifts(shifts: readonly ShiftAssignment[]): ShiftAssignment
   return ordered;
 }
 
+const NOTE_SUMMARY_MAX_CHARS = 60;
+
 function applyPrefix(prefix: string, title: string): string {
   const trimmed = prefix.trim();
   return trimmed ? `${trimmed} ${title}` : title;
 }
 
+function formatNoteFirstLinePreview(trimmedNote: string): string {
+  const firstLine = (trimmedNote.split(/\r\n|\r|\n/)[0] ?? '').trim();
+  const chars = Array.from(firstLine);
+  if (chars.length <= NOTE_SUMMARY_MAX_CHARS) {
+    return firstLine;
+  }
+  return `${chars.slice(0, NOTE_SUMMARY_MAX_CHARS - 1).join('').trimEnd()}…`;
+}
+
 /**
  * Generates an RFC 5545 compliant iCalendar (.ics) string for the requested scope.
  * - Timed shifts are emitted in UTC (`YYYYMMDDTHHMMSSZ`) to avoid dangling `TZID`s.
- * - All-day leave events use `VALUE=DATE` with exclusive `DTEND` (`dateKey + 1 day`).
+ * - All-day leave and note-only events use `VALUE=DATE` with exclusive `DTEND` (`dateKey + 1 day`).
  * - Uses deterministic UIDs and `SEQUENCE` derived from `updatedAt` so re-imports update cleanly.
  */
 export function generateIcsContent(options: GenerateIcsOptions): string {
@@ -262,7 +273,8 @@ export function generateIcsContent(options: GenerateIcsOptions): string {
       );
     }
 
-    if (includeLeaveEvents && day.leave && LEAVE_LABELS[lang][day.leave]) {
+    const hasLeaveEvent = Boolean(includeLeaveEvents && day.leave && LEAVE_LABELS[lang][day.leave]);
+    if (hasLeaveEvent && day.leave) {
       const leaveLabel = LEAVE_LABELS[lang][day.leave];
       const summary = applyPrefix(tagPrefix, leaveLabel);
       const nextDateKey = addDays(dateKey, 1);
@@ -282,6 +294,27 @@ export function generateIcsContent(options: GenerateIcsOptions): string {
 
       lines.push(
         `CATEGORIES:${escapeIcsText('Nurse Schedule')}`,
+        `SEQUENCE:${sequence}`,
+        'TRANSP:TRANSPARENT',
+        'END:VEVENT',
+      );
+    }
+
+    if (shifts.length === 0 && !hasLeaveEvent && trimmedNote) {
+      const notePrefix = lang === 'th' ? 'บันทึก' : 'Note';
+      const firstLinePreview = formatNoteFirstLinePreview(trimmedNote);
+      const summary = applyPrefix(tagPrefix, `${notePrefix}: ${firstLinePreview}`);
+      const nextDateKey = addDays(dateKey, 1);
+
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:nurse-${dateKey}-note@nurse-schule-web`,
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART;VALUE=DATE:${formatCompactDateKey(dateKey)}`,
+        `DTEND;VALUE=DATE:${formatCompactDateKey(nextDateKey)}`,
+        `SUMMARY:${escapeIcsText(summary)}`,
+        `DESCRIPTION:${escapeIcsText(trimmedNote)}`,
+        `CATEGORIES:${escapeIcsText('Nurse Schedule')},${escapeIcsText('Note')}`,
         `SEQUENCE:${sequence}`,
         'TRANSP:TRANSPARENT',
         'END:VEVENT',
