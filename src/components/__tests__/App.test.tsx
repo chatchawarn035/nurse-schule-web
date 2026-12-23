@@ -658,4 +658,73 @@ describe('App integration flows', () => {
     expect(getSummaryPillText('evening')).toContain('1');
     expect(getSummarySection()).toHaveTextContent('16h');
   });
+
+  it('renders in-cell note previews and Notes This Month chronologically, opens Day Detail on row click, and localizes to Thai', async () => {
+    const user = userEvent.setup();
+    const ctx = getCurrentMonthContext();
+    const day5 = ctx.dateKey(5);
+    const day18 = ctx.dateKey(18);
+
+    render(<App />);
+
+    // No notes yet -> Notes This Month section is not rendered
+    expect(
+      screen.queryByRole('region', { name: /notes this month|บันทึกประจำเดือนนี้/i }),
+    ).toBeNull();
+
+    // Add a note-only entry on day18 first (later date) to verify chronological sorting
+    await user.click(getDayCell(day18));
+    const day18Dialog = screen.getByRole('dialog', {
+      name: formatFullDate(day18, 'en'),
+    });
+    await user.type(within(day18Dialog).getByLabelText(/^note$/i), 'CPR training room 2');
+    await user.click(within(day18Dialog).getByRole('button', { name: /^done$/i }));
+
+    // Add a shift + note entry on day5 (earlier date)
+    await user.click(getDayCell(day5));
+    const day5Dialog = screen.getByRole('dialog', {
+      name: formatFullDate(day5, 'en'),
+    });
+    await user.click(within(day5Dialog).getByRole('button', { name: /night shift/i }));
+    await user.type(within(day5Dialog).getByLabelText(/^note$/i), 'ICU ward handover');
+    await user.click(within(day5Dialog).getByRole('button', { name: /^done$/i }));
+
+    // Verify in-cell note previews are rendered inside both calendar cells
+    const day5Preview = getDayCell(day5).querySelector('[data-note-preview]');
+    const day18Preview = getDayCell(day18).querySelector('[data-note-preview]');
+    expect(day5Preview).not.toBeNull();
+    expect(day5Preview).toHaveTextContent('ICU ward handover');
+    expect(day18Preview).not.toBeNull();
+    expect(day18Preview).toHaveTextContent('CPR training room 2');
+
+    // Verify Notes This Month section renders both entries in chronological order (day5 then day18)
+    const notesSection = screen.getByRole('region', { name: /notes this month/i });
+    const noteRows = Array.from(
+      notesSection.querySelectorAll<HTMLButtonElement>('button[data-note-row]'),
+    );
+    expect(noteRows).toHaveLength(2);
+    expect(noteRows[0]).toHaveAttribute('data-note-row', day5);
+    expect(noteRows[0]).toHaveTextContent('ICU ward handover');
+    expect(noteRows[1]).toHaveAttribute('data-note-row', day18);
+    expect(noteRows[1]).toHaveTextContent('CPR training room 2');
+
+    // Clicking a row in Notes This Month opens the Day Detail dialog for that exact date
+    await user.click(noteRows[1]);
+    const openedDialog = screen.getByRole('dialog', {
+      name: formatFullDate(day18, 'en'),
+    });
+    expect(within(openedDialog).getByLabelText(/^note$/i)).toHaveValue('CPR training room 2');
+    await user.click(within(openedDialog).getByRole('button', { name: /^done$/i }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Switching to Thai updates the section heading to บันทึกประจำเดือนนี้
+    const langGroup = screen.getByRole('group', { name: /switch language/i });
+    await user.click(within(langGroup).getByRole('button', { name: 'ไทย' }));
+
+    const thaiNotesSection = screen.getByRole('region', { name: 'บันทึกประจำเดือนนี้' });
+    expect(within(thaiNotesSection).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'บันทึกประจำเดือนนี้',
+    );
+  });
 });
+

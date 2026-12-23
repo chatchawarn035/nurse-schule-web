@@ -198,6 +198,12 @@ describe('icsExport', () => {
 
     it('emits all-day VALUE=DATE leave events with exclusive DTEND (+1 day) and respects includeLeaveEvents', () => {
       const days: Record<string, DaySchedule> = {
+        '2026-12-30': {
+          dateKey: '2026-12-30',
+          shifts: [],
+          leave: 'off',
+          updatedAt: '',
+        },
         '2026-12-31': {
           dateKey: '2026-12-31',
           shifts: [],
@@ -217,7 +223,9 @@ describe('icsExport', () => {
         }),
       );
 
+      expect(withLeave).toContain('UID:nurse-2026-12-30-leave@nurse-schule-web\r\n');
       expect(withLeave).toContain('UID:nurse-2026-12-31-leave@nurse-schule-web\r\n');
+      expect(withLeave).not.toContain('UID:nurse-2026-12-31-note@nurse-schule-web\r\n');
       expect(withLeave).toContain('DTSTART;VALUE=DATE:20261231\r\n');
       expect(withLeave).toContain('DTEND;VALUE=DATE:20270101\r\n');
       expect(withLeave).toContain('SUMMARY:[Nurse] ลาพักร้อน\r\n');
@@ -233,7 +241,134 @@ describe('icsExport', () => {
         }),
       );
 
-      expect(withoutLeave).not.toContain('BEGIN:VEVENT');
+      // Leave events are omitted, leave-without-note emits nothing, and noted day falls back to note VEVENT
+      expect(withoutLeave).not.toContain('UID:nurse-2026-12-30-leave@nurse-schule-web');
+      expect(withoutLeave).not.toContain('UID:nurse-2026-12-31-leave@nurse-schule-web');
+      expect(withoutLeave).toContain('UID:nurse-2026-12-31-note@nurse-schule-web\r\n');
+    });
+
+    it('emits an all-day VEVENT for note-only days with EN/TH summary prefixes, exclusive +1d DTEND, and Note category', () => {
+      const days: Record<string, DaySchedule> = {
+        '2026-12-10': {
+          dateKey: '2026-12-10',
+          shifts: [],
+          note: 'Submit ward CME certificate before 16:00\nBring signed form to nursing office',
+          updatedAt: '2026-12-09T12:00:00.000Z',
+        },
+        '2026-12-31': {
+          dateKey: '2026-12-31',
+          shifts: [],
+          note: 'This is a very long first line note that exceeds sixty characters to verify clean ellipsis truncation',
+          updatedAt: '2026-12-09T12:00:00.000Z',
+        },
+      };
+
+      const enIcs = generateIcsContent({
+        days,
+        scope: { type: 'month', year: 2026, month: 12 },
+        lang: 'en',
+        timeZone: 'Asia/Bangkok',
+        tagPrefix: '[Nurse]',
+      });
+      const enUnfolded = unfoldIcs(enIcs);
+
+      expect(enUnfolded).toContain('UID:nurse-2026-12-10-note@nurse-schule-web\r\n');
+      expect(enUnfolded).toContain('DTSTART;VALUE=DATE:20261210\r\n');
+      expect(enUnfolded).toContain('DTEND;VALUE=DATE:20261211\r\n');
+      expect(enUnfolded).toContain(
+        'SUMMARY:[Nurse] Note: Submit ward CME certificate before 16:00\r\n',
+      );
+      expect(enUnfolded).toContain(
+        'DESCRIPTION:Submit ward CME certificate before 16:00\\nBring signed form to nursing office\r\n',
+      );
+      expect(enUnfolded).toContain('CATEGORIES:Nurse Schedule,Note\r\n');
+      expect(enUnfolded).toContain('TRANSP:TRANSPARENT\r\n');
+
+      // Year-boundary exclusive +1d DTEND and ~60-char ellipsis truncation on first line
+      expect(enUnfolded).toContain('UID:nurse-2026-12-31-note@nurse-schule-web\r\n');
+      expect(enUnfolded).toContain('DTSTART;VALUE=DATE:20261231\r\n');
+      expect(enUnfolded).toContain('DTEND;VALUE=DATE:20270101\r\n');
+      expect(enUnfolded).toContain(
+        'SUMMARY:[Nurse] Note: This is a very long first line note that exceeds sixty char…\r\n',
+      );
+
+      // Thai locale prefix
+      const thUnfolded = unfoldIcs(
+        generateIcsContent({
+          days,
+          scope: { type: 'month', year: 2026, month: 12 },
+          lang: 'th',
+          timeZone: 'Asia/Bangkok',
+          tagPrefix: '[Nurse]',
+        }),
+      );
+      expect(thUnfolded).toContain(
+        'SUMMARY:[Nurse] บันทึก: Submit ward CME certificate before 16:00\r\n',
+      );
+    });
+
+    it('folds long Thai multi-line notes on note-only days strictly to <= 75 UTF-8 octets per line', () => {
+      const longThaiMultilineNote =
+        'ประชุมทีมพยาบาลหอผู้ป่วยวิกฤตอายุรกรรมชั้นสี่เพื่อทบทวนแนวทางการดูแลผู้ป่วยใช้เครื่องช่วยหายใจ\n' +
+        'เตรียมเอกสารประเมินสมรรถนะประจำปี; ส่งหัวหน้าตึกก่อนเที่ยง, ตรวจสอบตารางแลกเวรเดือนมกราคม';
+
+      const days: Record<string, DaySchedule> = {
+        '2026-12-18': {
+          dateKey: '2026-12-18',
+          shifts: [],
+          note: longThaiMultilineNote,
+          updatedAt: '2026-12-10T08:00:00.000Z',
+        },
+      };
+
+      const ics = generateIcsContent({
+        days,
+        scope: { type: 'month', year: 2026, month: 12 },
+        lang: 'th',
+        timeZone: 'Asia/Bangkok',
+        tagPrefix: '[Nurse]',
+      });
+
+      const physicalLines = ics.slice(0, -2).split('\r\n');
+      expect(physicalLines.length).toBeGreaterThan(10);
+      for (const line of physicalLines) {
+        expect(encoder.encode(line).byteLength).toBeLessThanOrEqual(75);
+        expect(line).not.toContain('\uFFFD');
+      }
+
+      const unfolded = unfoldIcs(ics);
+      expect(unfolded).toContain('UID:nurse-2026-12-18-note@nurse-schule-web\r\n');
+      expect(unfolded).toContain('SUMMARY:[Nurse] บันทึก: ประชุมทีมพยาบาลหอผู้ป่วยวิกฤตอายุรกรรมชั้นสี่เพื่อทบทวนแนวท…\r\n');
+      expect(unfolded).toContain(
+        'DESCRIPTION:ประชุมทีมพยาบาลหอผู้ป่วยวิกฤตอายุรกรรมชั้นสี่เพื่อทบทวนแนวทางการดูแลผู้ป่วยใช้เครื่องช่วยหายใจ\\n' +
+          'เตรียมเอกสารประเมินสมรรถนะประจำปี\\; ส่งหัวหน้าตึกก่อนเที่ยง\\, ตรวจสอบตารางแลกเวรเดือนมกราคม\r\n',
+      );
+      expect(unfolded).toContain('CATEGORIES:Nurse Schedule,Note\r\n');
+    });
+
+    it('attaches notes to shift VEVENTs without emitting a duplicate note-only event', () => {
+      const days: Record<string, DaySchedule> = {
+        '2026-12-12': {
+          dateKey: '2026-12-12',
+          shifts: [{ id: 'day', isOT: false }],
+          note: 'Bring stethoscope and ward keycard',
+          updatedAt: '2026-12-11T09:00:00.000Z',
+        },
+      };
+
+      const unfolded = unfoldIcs(
+        generateIcsContent({
+          days,
+          scope: { type: 'month', year: 2026, month: 12 },
+          lang: 'en',
+          timeZone: 'Asia/Bangkok',
+        }),
+      );
+
+      expect(unfolded).toContain('UID:nurse-2026-12-12-day@nurse-schule-web\r\n');
+      expect(unfolded).toContain('Bring stethoscope and ward keycard');
+      expect(unfolded).not.toContain('UID:nurse-2026-12-12-note@nurse-schule-web');
+      expect(unfolded.match(/BEGIN:VEVENT/g)).toHaveLength(1);
     });
 
     it('filters by month scope vs all scope and folds long Thai descriptions strictly at 75 octets', () => {
