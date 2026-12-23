@@ -331,7 +331,7 @@ export function CalendarGrid({
               }}
               onFocus={() => setFocusedDateKey(cell.dateKey)}
               onKeyDown={(event) => handleCellKeyDown(event, cell.dateKey, index)}
-              className={`print-calendar-cell group relative flex min-h-[76px] w-full flex-col p-1 text-left transition-colors focus-visible:z-10 focus-visible:outline-offset-[-2px] sm:min-h-[104px] sm:p-2 ${
+              className={`print-calendar-cell group relative flex min-h-[76px] w-full min-w-0 flex-col p-1 text-left transition-colors focus-visible:z-10 focus-visible:outline-offset-[-2px] sm:min-h-[104px] sm:p-2 ${
                 isWeekend
                   ? 'bg-[var(--bg-surface-muted)]'
                   : 'bg-[var(--bg-surface)]'
@@ -344,7 +344,7 @@ export function CalendarGrid({
               }`}
             >
               <span
-                className={`flex w-full flex-1 flex-col justify-between gap-1 sm:gap-1.5 ${
+                className={`flex w-full min-w-0 flex-1 flex-col justify-between gap-1 sm:gap-1.5 ${
                   !cell.inCurrentMonth ? 'opacity-50' : ''
                 }`}
               >
@@ -431,9 +431,9 @@ export function CalendarGrid({
                   )}
                 </span>
 
-                {/* Bottom Slot: Slim Leave Chip + Desktop 1-Line Note Preview */}
+                {/* Bottom Slot: Slim Leave Chip + Mobile/Desktop Note Preview */}
                 {(leave || hasNote) && (
-                  <span className="flex w-full flex-col gap-0.5">
+                  <span className="flex w-full min-w-0 flex-col gap-0.5">
                     {leave && (
                       <span
                         data-shift-pill="leave"
@@ -444,7 +444,10 @@ export function CalendarGrid({
                     )}
 
                     {hasNote && (
-                      <span className="hidden w-full truncate text-left text-[10px] leading-snug text-[var(--text-muted)] sm:block">
+                      <span
+                        data-note-preview
+                        className="block w-full min-w-0 truncate rounded-r-sm border-l-2 border-[var(--accent-primary)]/60 bg-[var(--accent-primary)]/[0.06] px-1 py-[1px] text-left text-[9px] leading-snug text-[var(--text-secondary)] sm:whitespace-normal sm:line-clamp-2 sm:break-words sm:px-1.5 sm:py-0.5 sm:text-[10px]"
+                      >
                         {note}
                       </span>
                     )}

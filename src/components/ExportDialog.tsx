@@ -103,6 +103,7 @@ export function ExportDialog({
         hours: t.summary.hoursUnit,
         leaveLabels: { ...t.leaveLabels },
         footer: t.export.imageFooter,
+        notesHeading: lang === 'th' ? 'บันทึกประจำเดือนนี้' : 'Notes This Month',
       },
     };
   };

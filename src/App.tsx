@@ -5,6 +5,7 @@ import { DayDetailDialog } from './components/DayDetailDialog';
 import { ExportDialog } from './components/ExportDialog';
 import { GoogleSyncDialog } from './components/GoogleSyncDialog';
 import { Header } from './components/Header';
+import { MonthlyNotesList } from './components/MonthlyNotesList';
 import { MonthlySummaryBar } from './components/MonthlySummaryBar';
 import { QuickPaintBar } from './components/QuickPaintBar';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -181,6 +182,10 @@ export function App() {
     [activeTool, otModifier, applyPaintTool, showToast, t.toast.dayErased],
   );
 
+  const handleSelectNoteDate = useCallback((dateKey: string) => {
+    setSelectedDateKey(dateKey);
+  }, []);
+
   const handleNavigateDetailDate = useCallback((nextDateKey: string) => {
     setSelectedDateKey(nextDateKey);
     const parsed = parseDateKey(nextDateKey);
@@ -305,6 +310,14 @@ export function App() {
           onDayClick={handleDayClick}
           onPrevMonth={handlePrevMonth}
           onNextMonth={handleNextMonth}
+        />
+
+        <MonthlyNotesList
+          year={viewYear}
+          month={viewMonth}
+          days={days}
+          language={settings.language}
+          onSelectDate={handleSelectNoteDate}
         />
 
         {/* Print-only shift legend & attribution footer */}
